@@ -25,6 +25,7 @@ targets:
     info:
       path: DuchessDriver/Info.plist
       properties:
+        CFBundlePackageType: DEXT
         OSBundleUsageDescription: Lets the Hyperkin DuchesS controller work as a game pad.
         IOKitPersonalities:
           DuchessDriver:
