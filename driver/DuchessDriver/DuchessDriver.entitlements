@@ -10,7 +10,7 @@
 	<array>
 		<dict>
 			<key>idVendor</key>
-			<integer>11812</integer>
+			<string>*</string>
 		</dict>
 	</array>
 </dict>

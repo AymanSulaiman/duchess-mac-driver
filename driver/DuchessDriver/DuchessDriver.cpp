@@ -9,7 +9,8 @@
 #include "DuchessDriver.h"
 #include "gip_report.h"
 
-#define LOG(fmt, ...) os_log(OS_LOG_DEFAULT, "Duchess: " fmt, ##__VA_ARGS__)
+// ponytail: IOLog, not os_log: dext os_log text shows up as <private> in the unified log.
+#define LOG(fmt, ...) IOLog("Duchess: " fmt "\n", ##__VA_ARGS__)
 
 // ponytail: endpoint addresses hardcoded from the probe's descriptor dump (if 0: 0x81 in, 0x01 out).
 static const uint8_t kEpIn = 0x81, kEpOut = 0x01;
@@ -25,6 +26,8 @@ struct DuchessDriver_IVars {
     bool guide;
     uint8_t last[kPacketMax];   // last 0x20 packet, replayed when only the guide state changes
     uint32_t lastLen;
+    const char *failStep;       // first start-up step that failed, published as DuchessStatus
+    kern_return_t failCode;
 };
 
 bool DuchessDriver::init() {
@@ -54,7 +57,7 @@ static kern_return_t sendPacket(DuchessDriver_IVars *iv, const uint8_t *pkt, uin
     memcpy(reinterpret_cast<void *>(seg.address), pkt, len);
     iv->outBuf->SetLength(len);
     uint32_t done = 0;
-    return iv->outPipe->IO(iv->outBuf, len, &done, 1000);
+    return iv->outPipe->IO(iv->outBuf, len, &done, 0);   // timeout must be 0 on interrupt pipes
 }
 
 static uint8_t interfaceNumber(IOUSBHostInterface *i) {
@@ -66,24 +69,33 @@ static uint8_t interfaceNumber(IOUSBHostInterface *i) {
     return n;
 }
 
+// ponytail: a failed step keeps the service attached (as an inert game pad) and is shown as
+// DuchessStatus in ioreg, because dext log text is redacted as <private> in the unified log.
+static bool fail(DuchessDriver_IVars *iv, const char *step, kern_return_t r) {
+    LOG("%s failed 0x%x", step, r);
+    iv->failStep = step;
+    iv->failCode = r;
+    return true;
+}
+
 bool DuchessDriver::handleStart(IOService *provider) {
-    if (!super::handleStart(provider)) return false;
+    if (!super::handleStart(provider)) return fail(ivars, "IOUserHIDDevice handleStart", 0);
 
     ivars->device = OSDynamicCast(IOUSBHostDevice, provider);
-    if (!ivars->device) return false;
+    if (!ivars->device) return fail(ivars, "provider is not a USB device", 0);
     ivars->device->retain();
 
     kern_return_t r = ivars->device->Open(this, 0, 0);
-    if (r != kIOReturnSuccess) { LOG("open device failed 0x%x", r); return false; }
+    if (r != kIOReturnSuccess) return fail(ivars, "open device", r);
 
     // Nothing in macOS claims the pad, so it sits unconfigured. Configure it ourselves and
     // keep other drivers off its interfaces. This is also a fresh power-on for the pad.
     r = ivars->device->SetConfiguration(1, false);
-    if (r != kIOReturnSuccess) { LOG("set configuration failed 0x%x", r); return false; }
+    if (r != kIOReturnSuccess) return fail(ivars, "set configuration", r);
 
     uintptr_t it = 0;
     r = ivars->device->CreateInterfaceIterator(&it);
-    if (r != kIOReturnSuccess) { LOG("interface iterator failed 0x%x", r); return false; }
+    if (r != kIOReturnSuccess) return fail(ivars, "interface iterator", r);
     IOUSBHostInterface *i = nullptr;
     while (ivars->device->CopyInterface(it, &i) == kIOReturnSuccess && i) {
         uint8_t num = interfaceNumber(i);
@@ -99,19 +111,19 @@ bool DuchessDriver::handleStart(IOService *provider) {
         i->release();
     }
     ivars->device->DestroyInterfaceIterator(it);
-    if (!ivars->intf) { LOG("interface 0 not found"); return false; }
+    if (!ivars->intf) return fail(ivars, "find interface 0", 0);
 
     r = ivars->intf->Open(this, 0, nullptr);
-    if (r != kIOReturnSuccess) { LOG("open interface failed 0x%x", r); return false; }
-    if (ivars->intf->CopyPipe(kEpIn, &ivars->inPipe) != kIOReturnSuccess ||
-        ivars->intf->CopyPipe(kEpOut, &ivars->outPipe) != kIOReturnSuccess) {
-        LOG("pipes not found"); return false;
-    }
-    if (ivars->intf->CreateIOBuffer(kIOMemoryDirectionIn, kPacketMax, &ivars->inBuf) != kIOReturnSuccess ||
-        ivars->intf->CreateIOBuffer(kIOMemoryDirectionOut, kPacketMax, &ivars->outBuf) != kIOReturnSuccess ||
-        IOBufferMemoryDescriptor::Create(kIOMemoryDirectionInOut, DUCHESS_REPORT_LEN, 0, &ivars->report) != kIOReturnSuccess) {
-        LOG("buffer allocation failed"); return false;
-    }
+    if (r != kIOReturnSuccess) return fail(ivars, "open interface 0", r);
+    if ((r = ivars->intf->CopyPipe(kEpIn, &ivars->inPipe))) return fail(ivars, "copy IN pipe", r);
+    if ((r = ivars->intf->CopyPipe(kEpOut, &ivars->outPipe))) return fail(ivars, "copy OUT pipe", r);
+    if ((r = ivars->intf->CreateIOBuffer(kIOMemoryDirectionIn, kPacketMax, &ivars->inBuf)))
+        return fail(ivars, "IN buffer", r);
+    // InOut, not Out: an Out buffer is mapped read-only in the dext and memcpy into it faults.
+    if ((r = ivars->intf->CreateIOBuffer(kIOMemoryDirectionInOut, kPacketMax, &ivars->outBuf)))
+        return fail(ivars, "OUT buffer", r);
+    if ((r = IOBufferMemoryDescriptor::Create(kIOMemoryDirectionInOut, DUCHESS_REPORT_LEN, 0, &ivars->report)))
+        return fail(ivars, "report buffer", r);
     ivars->report->SetLength(DUCHESS_REPORT_LEN);
 
     // GIP init from Linux xpad (xboxone_init_packets, generic entries): power on, LED on, auth done.
@@ -124,14 +136,14 @@ bool DuchessDriver::handleStart(IOService *provider) {
     for (int k = 0; k < 3; k++) {
         init[k][2] = ivars->seq++;
         r = sendPacket(ivars, init[k], initLen[k]);
-        if (r != kIOReturnSuccess) LOG("init packet 0x%02x failed 0x%x", init[k][0], r);
+        if (r != kIOReturnSuccess) return fail(ivars, k == 0 ? "init power-on" : k == 1 ? "init LED" : "init auth", r);
     }
 
     // One read stays queued at all times; it is resubmitted from ReadComplete, never cancelled.
     r = CreateActionReadComplete(0, &ivars->readAction);
-    if (r != kIOReturnSuccess) { LOG("create action failed 0x%x", r); return false; }
+    if (r != kIOReturnSuccess) return fail(ivars, "create read action", r);
     r = ivars->inPipe->AsyncIO(ivars->inBuf, kPacketMax, ivars->readAction, 0);
-    if (r != kIOReturnSuccess) { LOG("first read failed 0x%x", r); return false; }
+    if (r != kIOReturnSuccess) return fail(ivars, "first read", r);
 
     LOG("started");
     return true;
@@ -175,6 +187,13 @@ void IMPL(DuchessDriver, ReadComplete) {
     if (r != kIOReturnSuccess) LOG("resubmit failed 0x%x", r);
 }
 
+kern_return_t IMPL(DuchessDriver, Start) {
+    kern_return_t r = Start(provider, SUPERDISPATCH);   // runs handleStart
+    if (r != kIOReturnSuccess) return r;
+    // Without this the HID device stays !registered and no app can see the game pad.
+    return RegisterService();
+}
+
 kern_return_t IMPL(DuchessDriver, Stop) {
     if (ivars->inPipe) ivars->inPipe->Abort(0, kIOReturnAborted, this);
     if (ivars->intf) ivars->intf->Close(this, 0);
@@ -193,6 +212,8 @@ OSDictionary *DuchessDriver::newDeviceDescription() {
     OSDictionarySetUInt64Value(d, kIOHIDVersionNumberKey, 0x0109);
     OSDictionarySetUInt64Value(d, kIOHIDPrimaryUsagePageKey, 0x01);   // Generic Desktop
     OSDictionarySetUInt64Value(d, kIOHIDPrimaryUsageKey, 0x05);       // Game Pad
+    OSDictionarySetStringValue(d, "DuchessStatus", ivars->failStep ? ivars->failStep : "running");
+    OSDictionarySetUInt64Value(d, "DuchessError", (uint32_t)ivars->failCode);
     return d;
 }
 
