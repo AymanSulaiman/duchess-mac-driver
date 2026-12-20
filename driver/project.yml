@@ -1,0 +1,63 @@
+# Generate the Xcode project with: xcodegen (run in this folder)
+name: Duchess
+options:
+  bundleIdPrefix: com.aymansulaiman
+settings:
+  base:
+    DEVELOPMENT_TEAM: U6CH84KH3U
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  DuchessDriver:
+    type: driver-extension
+    platform: macOS
+    sources: [DuchessDriver]
+    settings:
+      base:
+        SDKROOT: driverkit
+        DRIVERKIT_DEPLOYMENT_TARGET: "21.0"
+        PRODUCT_BUNDLE_IDENTIFIER: com.aymansulaiman.DuchessInstaller.DuchessDriver
+        PRODUCT_NAME: $(PRODUCT_BUNDLE_IDENTIFIER)   # sysext bundles are named after their bundle id
+        INFOPLIST_FILE: DuchessDriver/Info.plist
+        CODE_SIGN_ENTITLEMENTS: DuchessDriver/DuchessDriver.entitlements
+        OTHER_LDFLAGS: -framework HIDDriverKit -framework USBDriverKit
+    info:
+      path: DuchessDriver/Info.plist
+      properties:
+        OSBundleUsageDescription: Lets the Hyperkin DuchesS controller work as a game pad.
+        IOKitPersonalities:
+          DuchessDriver:
+            CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleIdentifierKernel: com.apple.iokit.IOHIDFamily
+            IOClass: AppleUserHIDDevice
+            IOProviderClass: IOUSBHostDevice
+            IOUserClass: DuchessDriver
+            IOUserServerName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            HIDDefaultBehavior: ""
+            idVendor: 11812     # 0x2E24 Hyperkin
+            idProduct: 1060     # 0x0424 DuchesS
+    entitlements:
+      path: DuchessDriver/DuchessDriver.entitlements
+      properties:
+        com.apple.developer.driverkit: true
+        com.apple.developer.driverkit.family.hid.device: true
+        com.apple.developer.driverkit.transport.usb:
+          - idVendor: 11812
+
+  DuchessInstaller:
+    type: application
+    platform: macOS
+    deploymentTarget: "13.0"
+    sources: [DuchessInstaller]
+    dependencies:
+      - target: DuchessDriver
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aymansulaiman.DuchessInstaller
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: DuchessInstaller/DuchessInstaller.entitlements
+    entitlements:
+      path: DuchessInstaller/DuchessInstaller.entitlements
+      properties:
+        com.apple.developer.system-extension.install: true
