@@ -13,9 +13,12 @@
 // driver tags the pad as a GameController-framework device, but never delivers it there for a
 // third-party dext, and SDL then skips it expecting the framework to. With it, SDL and other
 // IOKit HID readers see a plain game pad. SDL mapping: driver/gamecontrollerdb.txt.
+// The top-level usage is Multi-axis Controller, not Game Pad: macOS attaches its HID event
+// driver to Game Pad devices, and that driver moves the mouse pointer with the left stick.
+// SDL still opens Multi-axis Controllers as joysticks.
 static const uint8_t kDuchessReportDescriptor[] = {
     0x05, 0x01,        // Usage Page (Generic Desktop)
-    0x09, 0x05,        // Usage (Game Pad)
+    0x09, 0x08,        // Usage (Multi-axis Controller): see note above
     0xA1, 0x01,        // Collection (Application)
     0x15, 0x00, 0x26, 0xFF, 0x03, 0x75, 0x10,   //   logical 0..1023, 16 bit (triggers)
     0x16, 0x00, 0x80, 0x26, 0xFF, 0x7F,         //   logical -32768..32767 (sticks)

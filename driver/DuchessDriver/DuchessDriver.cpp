@@ -211,7 +211,7 @@ OSDictionary *DuchessDriver::newDeviceDescription() {
     OSDictionarySetUInt64Value(d, kIOHIDProductIDKey, 0x0424);
     OSDictionarySetUInt64Value(d, kIOHIDVersionNumberKey, 0x0109);
     OSDictionarySetUInt64Value(d, kIOHIDPrimaryUsagePageKey, 0x01);   // Generic Desktop
-    OSDictionarySetUInt64Value(d, kIOHIDPrimaryUsageKey, 0x05);       // Game Pad
+    OSDictionarySetUInt64Value(d, kIOHIDPrimaryUsageKey, 0x08);       // Multi-axis Controller, see gip_report.h
     OSDictionarySetStringValue(d, "DuchessStatus", ivars->failStep ? ivars->failStep : "running");
     OSDictionarySetUInt64Value(d, "DuchessError", (uint32_t)ivars->failCode);
     return d;
