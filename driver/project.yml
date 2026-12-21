@@ -7,7 +7,7 @@ settings:
     DEVELOPMENT_TEAM: U6CH84KH3U
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "8"
+    CURRENT_PROJECT_VERSION: "11"
 targets:
   DuchessDriver:
     type: driver-extension
