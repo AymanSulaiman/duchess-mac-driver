@@ -8,12 +8,17 @@ anything else that reads game pads can see it.
 
 ## Status
 
-Early and **not yet tested end to end**.
+Works on Apple Silicon (macOS 27): every button, both sticks, both triggers,
+the Xbox button and the Share button. Tested in an SDL3 game (Dusklight 2.0.4).
 
-- Protocol: verified. `probe/` wakes the controller and decodes every button,
-  both sticks, both triggers, the Xbox button and the Share button.
-- Driver: builds, signs and installs on Apple Silicon (macOS 27). Game-pad
-  output in real games is not verified yet.
+- Games using SDL (most ports, emulators and Steam games) need the SDL mapping
+  in [`driver/gamecontrollerdb.txt`](driver/gamecontrollerdb.txt) until it ships
+  in [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB).
+  Put it where the game loads `gamecontrollerdb.txt`, or set
+  `SDL_GAMECONTROLLERCONFIG` to its contents.
+- Apple's GameController framework (App Store games, browser cloud gaming) does
+  not see the pad: macOS only hands third-party HID game pads to it through
+  its own controller database.
 - Downloads: no prebuilt release yet. Distributing a DriverKit driver needs
   Apple's approval for distribution entitlements, which this project doesn't
   have yet. Until then you have to build it yourself (below).
@@ -58,10 +63,10 @@ registered to your account on the first build.
 Uninstall with `make -C driver uninstall`, then delete
 `/Applications/DuchessInstaller.app`.
 
-Debug logs:
+The driver's own logs are redacted by macOS. To check it is running:
 
 ```sh
-log stream --predicate 'eventMessage CONTAINS "Duchess:"'
+ioreg -l -r -n "Hyperkin DuchesS" | grep Duchess   # DuchessStatus = "running"
 ```
 
 ## Probe
